@@ -353,8 +353,13 @@ class MainActivity : Activity(), DashActions {
         consumers: List<ConsumerAgg>,
         anomalies: List<AnomalyRow>
     ) {
+        val cap = listOf(
+            reading?.capacityMah ?: 0.0,
+            snap?.capacityMah ?: 0.0,
+            prefs.lastCapacityMah
+        ).firstOrNull { it > 0.0 } ?: 0.0
         dashboard.render(reading, snap, status, prefs.serviceRunning, prefs.lastDumpError, prefs.lastSource)
-        consumersView.setData(consumers)
+        consumersView.setData(consumers, cap)
         anomaliesView.setData(anomalies)
         lastStatus = status
         settingsView.render(updateState, status)

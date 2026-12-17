@@ -2,21 +2,26 @@ package com.batterymonitor.hyper.ui
 
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.batterymonitor.hyper.Fmt
 import com.batterymonitor.hyper.MainActivity
+import com.batterymonitor.hyper.R
+import com.batterymonitor.hyper.collect.PackageResolver
 import com.batterymonitor.hyper.model.Cat
 import com.batterymonitor.hyper.model.ConsumerAgg
 import com.batterymonitor.hyper.model.Period
 import com.batterymonitor.hyper.model.SortMode
+import kotlin.math.roundToInt
 
 /** Second tab: sortable/filterable consumer list (hardware, system, apps, wakelocks). */
 class ConsumersView(
@@ -44,6 +49,8 @@ class ConsumersView(
     private val emptyView: TextView
     private val adapter = ConsumerAdapter()
     private var raw: List<ConsumerAgg> = emptyList()
+    private var capacityMah: Double = 5000.0
+    private val iconCache = HashMap<String, Drawable?>()
 
     init {
         orientation = VERTICAL
@@ -159,7 +166,8 @@ class ConsumersView(
         }
     }
 
-    fun setData(list: List<ConsumerAgg>) {
+    fun setData(list: List<ConsumerAgg>, batteryCapacityMah: Double) {
+        capacityMah = if (batteryCapacityMah > 0.0) batteryCapacityMah else 5000.0
         raw = list.filter { it.mah > 0.001 || it.bgMs > 500L }
         applySort()
     }
@@ -181,18 +189,61 @@ class ConsumersView(
                 compareBy<ConsumerAgg> { it.name.lowercase() }.thenByDescending { it.mah }
             )
         }
-        adapter.submit(sorted)
+        adapter.submit(sorted, capacityMah)
         val totalMah = sorted.sumOf { it.mah }
-        summary.text = if (sorted.isEmpty()) "" else "Итого: ${Fmt.n1(totalMah)} мАч · ${sorted.size} поз."
+        summary.text = if (sorted.isEmpty()) "" else {
+            val pct = if (capacityMah > 0.0) totalMah / capacityMah * 100.0 else 0.0
+            "Итого: ${Fmt.n1(totalMah)} мАч (${fmtPct(pct)} батареи) · ${sorted.size} поз."
+        }
+    }
+
+    private fun fmtPct(pct: Double): String = when {
+        pct >= 10.0 -> String.format(java.util.Locale.US, "%.1f%%", pct)
+        pct >= 1.0 -> String.format(java.util.Locale.US, "%.2f%%", pct)
+        pct > 0.0 -> String.format(java.util.Locale.US, "%.3f%%", pct)
+        else -> "0%"
+    }
+
+    private fun iconFor(c: ConsumerAgg): Drawable? {
+        val cacheKey = when {
+            c.key.startsWith("u:") -> "uid:${c.uid}"
+            c.key.startsWith("c:") -> "comp:${c.key}"
+            else -> "cat:${c.category}:${c.key}"
+        }
+        if (iconCache.containsKey(cacheKey)) return iconCache[cacheKey]
+        val d = loadIcon(c)
+        iconCache[cacheKey] = d
+        return d
+    }
+
+    private fun loadIcon(c: ConsumerAgg): Drawable? {
+        val pm = act.packageManager
+        try {
+            if (c.key.startsWith("u:") && c.uid >= 0) {
+                val pkg = PackageResolver.resolveUid(act, c.uid).packageName
+                if (!pkg.isNullOrBlank()) {
+                    return pm.getApplicationIcon(pkg)
+                }
+                // System UIDs without a package icon: use generic app icon.
+                if (c.uid in 0..9999) return act.getDrawable(R.drawable.ic_stat_battery)
+            }
+            if (c.key.startsWith("c:")) {
+                return act.getDrawable(R.drawable.ic_stat_battery)
+            }
+        } catch (_: Throwable) {
+        }
+        return null
     }
 
     private inner class ConsumerAdapter : BaseAdapter() {
         private var items: List<ConsumerAgg> = emptyList()
         private var total = 0.0
+        private var cap = 5000.0
 
-        fun submit(list: List<ConsumerAgg>) {
+        fun submit(list: List<ConsumerAgg>, capacityMah: Double) {
             items = list
             total = list.sumOf { it.mah }
+            cap = if (capacityMah > 0.0) capacityMah else 5000.0
             notifyDataSetChanged()
         }
 
@@ -206,13 +257,20 @@ class ConsumersView(
             root.orientation = HORIZONTAL
             root.gravity = Gravity.CENTER_VERTICAL
             root.background = roundedDrawable(Palette.CARD, 14f, Palette.STROKE, 1f)
-            root.setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            root.setPadding(dp(10f), dp(10f), dp(12f), dp(10f))
 
-            val dot = View(act)
-            dot.background = ovalDrawable(Palette.category(c.category))
-            val dotLp = LinearLayout.LayoutParams(dp(8f), dp(8f))
-            dotLp.rightMargin = dp(10f)
-            root.addView(dot, dotLp)
+            val icon = iconFor(c)
+            val iconView = ImageView(act)
+            iconView.scaleType = ImageView.ScaleType.FIT_CENTER
+            if (icon != null) {
+                iconView.setImageDrawable(icon)
+                iconView.clearColorFilter()
+            } else {
+                iconView.setImageDrawable(ovalDrawable(Palette.category(c.category)))
+            }
+            val iconLp = LinearLayout.LayoutParams(dp(34f), dp(34f))
+            iconLp.rightMargin = dp(10f)
+            root.addView(iconView, iconLp)
 
             val mid = LinearLayout(act)
             mid.orientation = VERTICAL
@@ -220,8 +278,17 @@ class ConsumersView(
             name.maxLines = 1
             name.ellipsize = TextUtils.TruncateAt.END
             mid.addView(name)
+
+            val pctOfBattery = if (cap > 0.0) c.mah / cap * 100.0 else 0.0
+            val pctOfTotal = if (total > 0.0) c.mah / total * 100.0 else 0.0
             val subText = buildString {
                 append(Cat.label(c.category))
+                if (c.mah >= 0.005) {
+                    append(" · ").append(Fmt.n1(c.mah)).append(" мАч")
+                }
+                if (c.bgMs > 0L) {
+                    append(" · ⏱ ").append(Fmt.durShort(c.bgMs))
+                }
                 if (c.breakdown.isNotBlank()) append(" · ").append(c.breakdown)
             }
             val sub = act.tv(subText, 11.5f, Palette.DIM)
@@ -229,25 +296,36 @@ class ConsumersView(
             sub.ellipsize = TextUtils.TruncateAt.END
             sub.setPadding(0, dp(3f), 0, 0)
             mid.addView(sub)
+
+            // Small visual share bar (share of selected list total).
+            val barTrack = FrameLayout(act)
+            barTrack.background = roundedDrawable(Palette.CHIP_BG, 3f)
+            val barFill = View(act)
+            val fillColor = Palette.category(c.category)
+            barFill.background = roundedDrawable(fillColor, 3f)
+            val fillWidth = (dp(120f) * (pctOfTotal / 100.0).coerceIn(0.0, 1.0)).roundToInt().coerceAtLeast(if (c.mah > 0.005) dp(2f) else 0)
+            barTrack.addView(barFill, FrameLayout.LayoutParams(fillWidth, FrameLayout.LayoutParams.MATCH_PARENT))
+            val barLp = LinearLayout.LayoutParams(dp(120f), dp(4f))
+            barLp.topMargin = dp(6f)
+            mid.addView(barTrack, barLp)
+
             root.addView(mid, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             val right = LinearLayout(act)
             right.orientation = VERTICAL
             right.gravity = Gravity.END
-            val mahTv = act.tv(if (c.mah >= 0.005) Fmt.n1(c.mah) + " мАч" else "—", 14f, Palette.TEXT, bold = true)
-            mahTv.gravity = Gravity.END
-            right.addView(mahTv)
+            val pctTv = act.tv(if (c.mah >= 0.005) fmtPct(pctOfBattery) else "—", 15f, Palette.TEXT, bold = true)
+            pctTv.gravity = Gravity.END
+            right.addView(pctTv)
+            val hint = act.tv("от батареи", 10.5f, Palette.DIM)
+            hint.gravity = Gravity.END
+            hint.setPadding(0, dp(1f), 0, 0)
+            right.addView(hint)
             if (total > 0.0 && c.mah > 0.0) {
-                val sh = act.tv(Fmt.n1(c.mah / total * 100.0) + "%", 11.5f, Palette.ACCENT, medium = true)
+                val sh = act.tv(Fmt.n1(pctOfTotal) + "% списка", 10.5f, Palette.ACCENT, medium = true)
                 sh.gravity = Gravity.END
-                sh.setPadding(0, dp(2f), 0, 0)
+                sh.setPadding(0, dp(4f), 0, 0)
                 right.addView(sh)
-            }
-            if (c.bgMs > 0L) {
-                val bg = act.tv("⏱ " + Fmt.durShort(c.bgMs), 11f, Palette.DIM)
-                bg.gravity = Gravity.END
-                bg.setPadding(0, dp(2f), 0, 0)
-                right.addView(bg)
             }
             val rlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             rlp.leftMargin = dp(8f)
