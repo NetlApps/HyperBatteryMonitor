@@ -25,7 +25,12 @@ object BatteryStatsParser {
     )
     private val oldGlobalRe = Regex("^([A-Za-z_][A-Za-z0-9 _\\-]*):\\s+$NUM\\s*$")
     private val processStateRe = Regex("\\b(fg|bg|fgs|cached):\\s+$NUM")
+    private val stateWithDurationRe = Regex(
+        "\\b(?:fg|bg|fgs|cached):\\s*$NUM(?:\\s*\\(\\s*\\d+\\s*(?:ms|d|h|m|s)\\b[^)]*\\))?"
+    )
+    private val parenthesizedRe = Regex("\\(([^)]*)\\)")
     private val breakdownRe = Regex("([A-Za-z_][A-Za-z0-9_ ]*?):\\s+$NUM")
+    private val uidComponentRe = Regex("(?<![:\\w])([a-z_]+)=(\\d[0-9.,]*)")
     private val partialWlRe = Regex(
         "^Wake lock\\s+(\\S+)\\s+(.+?):\\s+([0-9dhms\\s]+?)\\s*\\((\\d+) times\\)"
     )
@@ -71,6 +76,7 @@ object BatteryStatsParser {
             hasEstimated = true
             var i = estIdx + 1
             var parsedAny = false
+            var inStateBreakdown = false
             while (i < lines.size) {
                 val raw = lines[i]
                 val t = raw.trim()
@@ -80,7 +86,74 @@ object BatteryStatsParser {
                     i++
                     continue
                 }
-                if (stopPrefixes.any { t.startsWith(it) && !uidLineRe.matches(t) && !t.startsWith("Wake lock") }) break
+                val uidMatch = uidLineRe.matchEntire(t)
+                if (uidMatch != null) {
+                    inStateBreakdown = false
+                    val rawUid = uidMatch.groupValues[1]
+                    val total = parseNum(uidMatch.groupValues[2])
+                    val rest = uidMatch.groupValues[3]
+                    val uid = parseUidToken(rawUid)
+                    if (total != null && uid >= 0) {
+                        var fg = 0.0
+                        var bg = 0.0
+                        var fgs = 0.0
+                        var cached = 0.0
+                        // States may carry a duration in parentheses: "bg: 17.9 (21m 56s 970ms)".
+                        for (m in processStateRe.findAll(rest)) {
+                            val v = parseNum(m.groupValues[2]) ?: 0.0
+                            when (m.groupValues[1]) {
+                                "fg" -> fg = v
+                                "bg" -> bg = v
+                                "fgs" -> fgs = v
+                                "cached" -> cached = v
+                            }
+                        }
+                        val comps = LinkedHashMap<String, Double>()
+                        // Legacy layout: component breakdown inside parentheses, e.g. "( cpu: 10.0 screen: 15.3 )".
+                        // Strip state values with their duration parens first so they are not mistaken for components.
+                        val leftover = stateWithDurationRe.replace(rest, " ")
+                        for (p in parenthesizedRe.findAll(leftover)) {
+                            for (m in breakdownRe.findAll(p.groupValues[1])) {
+                                val id = DisplayNames.normalizeComponentId(m.groupValues[1])
+                                val v = parseNum(m.groupValues[2]) ?: continue
+                                if (id.isNotBlank()) comps[id] = (comps[id] ?: 0.0) + v
+                            }
+                        }
+                        // Android 12+ layout: the aggregate component breakdown is on the next indented
+                        // line as "screen=64.3 cpu=61.5 cpu:fg=41.1 ..."; state-split lines start with "(".
+                        if (comps.isEmpty()) {
+                            val nl = lines.getOrNull(i + 1)
+                            if (nl != null) {
+                                val nt = nl.trim()
+                                if ((nl.startsWith(" ") || nl.startsWith("\t")) && nt.contains('=') && !nt.startsWith("(")) {
+                                    for (m in uidComponentRe.findAll(nt)) {
+                                        val id = DisplayNames.normalizeComponentId(m.groupValues[1])
+                                        val v = parseNum(m.groupValues[2]) ?: continue
+                                        if (id.isNotBlank()) comps[id] = (comps[id] ?: 0.0) + v
+                                    }
+                                }
+                            }
+                        }
+                        uids.add(UidEstimate(uid, rawUid, total, fg, bg, fgs, cached, comps))
+                        parsedAny = true
+                    }
+                    i++
+                    continue
+                }
+                if (inStateBreakdown) {
+                    // Indented rows of the "(on battery, screen on)" per-state sub-blocks
+                    // repeat the same component ids with partial values: skip them.
+                    if (!raw.startsWith(" ") && !raw.startsWith("\t")) break
+                    if (stopPrefixes.any { t.startsWith(it) && !t.startsWith("Wake lock") }) break
+                    i++
+                    continue
+                }
+                if (t.startsWith("(")) {
+                    inStateBreakdown = true
+                    i++
+                    continue
+                }
+                if (stopPrefixes.any { t.startsWith(it) && !t.startsWith("Wake lock") }) break
                 if (!raw.startsWith(" ") && !raw.startsWith("\t") && parsedAny) break
 
                 if (t.startsWith("Capacity:")) {
@@ -91,44 +164,6 @@ object BatteryStatsParser {
                     continue
                 }
                 if (t == "Global" || t.startsWith("Global ")) {
-                    i++
-                    continue
-                }
-                val uidMatch = uidLineRe.matchEntire(t)
-                if (uidMatch != null) {
-                    val rawUid = uidMatch.groupValues[1]
-                    val total = parseNum(uidMatch.groupValues[2])
-                    val rest = uidMatch.groupValues[3]
-                    val uid = parseUidToken(rawUid)
-                    if (total != null && uid >= 0) {
-                        val beforeParen = rest.substringBefore("(")
-                        val inside = if (rest.contains("(")) {
-                            rest.substringAfter("(").substringBeforeLast(")", "")
-                        } else ""
-                        var fg = 0.0
-                        var bg = 0.0
-                        var fgs = 0.0
-                        var cached = 0.0
-                        for (m in processStateRe.findAll(beforeParen)) {
-                            val v = parseNum(m.groupValues[2]) ?: 0.0
-                            when (m.groupValues[1]) {
-                                "fg" -> fg = v
-                                "bg" -> bg = v
-                                "fgs" -> fgs = v
-                                "cached" -> cached = v
-                            }
-                        }
-                        val comps = LinkedHashMap<String, Double>()
-                        if (inside.isNotBlank()) {
-                            for (m in breakdownRe.findAll(inside)) {
-                                val id = DisplayNames.normalizeComponentId(m.groupValues[1])
-                                val v = parseNum(m.groupValues[2]) ?: continue
-                                if (id.isNotBlank()) comps[id] = (comps[id] ?: 0.0) + v
-                            }
-                        }
-                        uids.add(UidEstimate(uid, rawUid, total, fg, bg, fgs, cached, comps))
-                        parsedAny = true
-                    }
                     i++
                     continue
                 }

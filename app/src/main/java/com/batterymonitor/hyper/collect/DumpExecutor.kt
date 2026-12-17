@@ -74,11 +74,11 @@ object DumpExecutor {
             val reader = Thread {
                 try {
                     proc.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
-                        val buf = CharArray(16_384)
+                        val filter = DumpLineFilter()
                         while (true) {
-                            val n = r.read(buf)
-                            if (n < 0) break
-                            out.append(buf, 0, n)
+                            val line = r.readLine() ?: break
+                            if (!filter.accept(line)) continue
+                            out.append(line).append('\n')
                             if (out.length > MAX_CHARS) break
                         }
                     }
@@ -98,5 +98,45 @@ object DumpExecutor {
         } catch (t: Throwable) {
             null
         }
+    }
+}
+
+/**
+ * Drops the huge `Battery History` event log (tens of megabytes on long-running devices)
+ * while keeping every other section: the estimated power block, summary and wake locks all
+ * live outside the history section, and a 12M-char cap would otherwise cut them off.
+ */
+internal class DumpLineFilter {
+
+    private var inHistory = false
+
+    /** Returns true when the line should be kept in the buffered output. */
+    fun accept(line: String): Boolean {
+        val t = line.trim()
+        if (inHistory) {
+            if (t.isEmpty()) return false
+            val indented = line.startsWith(" ") || line.startsWith("\t")
+            if (indented) {
+                if (KEEP_MARKERS.any { t.startsWith(it) }) {
+                    inHistory = false
+                    return true
+                }
+                return false
+            }
+            inHistory = false
+        } else if (t.startsWith("Battery History")) {
+            inHistory = true
+        }
+        return true
+    }
+
+    private companion object {
+        val KEEP_MARKERS = arrayOf(
+            "Estimated power use (mAh):",
+            "Statistics since last charge:",
+            "All partial wake locks:",
+            "All kernel wake locks:",
+            "All wakeup reasons:"
+        )
     }
 }

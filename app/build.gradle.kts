@@ -11,8 +11,8 @@ android {
         applicationId = "com.batterymonitor.hyper"
         minSdk = 34
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         // GitHub repository used for manual OTA update checks (Releases).
         buildConfigField("String", "UPDATE_REPO", "\"NetlApps/HyperBatteryMonitor\"")

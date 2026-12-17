@@ -24,12 +24,21 @@ class ConsumersView(
     private val onPeriodChanged: () -> Unit
 ) : LinearLayout(act) {
 
+    private enum class TypeFilter(val label: String, val cats: Set<String>?) {
+        ALL("Все", null),
+        APPS("Приложения", setOf(Cat.APP)),
+        SYSTEM("Система", setOf(Cat.SYSTEM, Cat.WAKELOCK, Cat.KERNEL_WL)),
+        HARDWARE("Железо", setOf(Cat.HARDWARE))
+    }
+
     var period: Period = Period.SINCE_CHARGE
         private set
     var sortMode: SortMode = SortMode.MAH_DESC
         private set
+    private var typeFilter: TypeFilter = TypeFilter.ALL
 
     private val periodButtons = HashMap<Period, TextView>()
+    private val typeButtons = HashMap<TypeFilter, TextView>()
     private val sortBtn: TextView
     private val summary: TextView
     private val emptyView: TextView
@@ -64,6 +73,30 @@ class ConsumersView(
         }
         addView(pills, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         updatePills()
+
+        // ---- type filter pills ----
+        val typeRow = LinearLayout(act)
+        typeRow.orientation = HORIZONTAL
+        typeRow.setPadding(dp(8f), dp(8f), dp(8f), 0)
+        for (f in TypeFilter.values()) {
+            val t = act.tv(f.label, 12.5f, Palette.DIM, bold = true)
+            t.gravity = Gravity.CENTER
+            t.setPadding(0, dp(9f), 0, dp(9f))
+            t.setOnClickListener {
+                if (typeFilter != f) {
+                    typeFilter = f
+                    updateTypePills()
+                    applySort()
+                }
+            }
+            val lp = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            lp.leftMargin = dp(4f)
+            lp.rightMargin = dp(4f)
+            typeRow.addView(t, lp)
+            typeButtons[f] = t
+        }
+        addView(typeRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        updateTypePills()
 
         // ---- sort + summary ----
         val row = LinearLayout(act)
@@ -117,23 +150,34 @@ class ConsumersView(
         }
     }
 
+    private fun updateTypePills() {
+        for ((f, t) in typeButtons) {
+            val sel = f == typeFilter
+            t.setTextColor(if (sel) Palette.BG else Palette.DIM)
+            t.background = if (sel) roundedDrawable(Palette.ACCENT, 11f)
+            else roundedDrawable(Palette.CARD, 11f, Palette.STROKE, 1f)
+        }
+    }
+
     fun setData(list: List<ConsumerAgg>) {
         raw = list.filter { it.mah > 0.001 || it.bgMs > 500L }
         applySort()
     }
 
     private fun applySort() {
+        val cats = typeFilter.cats
+        val filtered = if (cats == null) raw else raw.filter { it.category in cats }
         val sorted = when (sortMode) {
-            SortMode.MAH_DESC -> raw.sortedWith(
+            SortMode.MAH_DESC -> filtered.sortedWith(
                 compareByDescending<ConsumerAgg> { it.mah }.thenByDescending { it.bgMs }.thenBy { it.name }
             )
-            SortMode.MAH_ASC -> raw.sortedWith(
+            SortMode.MAH_ASC -> filtered.sortedWith(
                 compareBy<ConsumerAgg> { it.mah }.thenByDescending { it.bgMs }.thenBy { it.name }
             )
-            SortMode.BG_DESC -> raw.sortedWith(
+            SortMode.BG_DESC -> filtered.sortedWith(
                 compareByDescending<ConsumerAgg> { it.bgMs }.thenByDescending { it.mah }.thenBy { it.name }
             )
-            SortMode.NAME -> raw.sortedWith(
+            SortMode.NAME -> filtered.sortedWith(
                 compareBy<ConsumerAgg> { it.name.lowercase() }.thenByDescending { it.mah }
             )
         }
