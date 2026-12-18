@@ -193,7 +193,7 @@ class ConsumersView(
         val totalMah = sorted.sumOf { it.mah }
         summary.text = if (sorted.isEmpty()) "" else {
             val pct = if (capacityMah > 0.0) totalMah / capacityMah * 100.0 else 0.0
-            "Итого: ${Fmt.n1(totalMah)} мАч (${fmtPct(pct)} батареи) · ${sorted.size} поз."
+            "Итого: ${Fmt.n1(totalMah)} мАч (${fmtPct(pct)} ёмкости АКБ) · ${sorted.size} поз."
         }
     }
 
@@ -317,7 +317,7 @@ class ConsumersView(
             val pctTv = act.tv(if (c.mah >= 0.005) fmtPct(pctOfBattery) else "—", 15f, Palette.TEXT, bold = true)
             pctTv.gravity = Gravity.END
             right.addView(pctTv)
-            val hint = act.tv("от батареи", 10.5f, Palette.DIM)
+            val hint = act.tv("от ёмкости", 10.5f, Palette.DIM)
             hint.gravity = Gravity.END
             hint.setPadding(0, dp(1f), 0, 0)
             right.addView(hint)

@@ -114,7 +114,11 @@ class Prefs(context: Context) {
     }
 
     fun ensureSession(now: Long, level: Int, screenOn: Boolean) {
-        if (sessionStartTs == 0L) resetSession(now, level, screenOn)
+        if (sessionStartTs == 0L) {
+            resetSession(now, level, screenOn)
+        } else if (sessionStartLevel < 0 && level >= 0) {
+            sessionStartLevel = level
+        }
     }
 
     /** Detects charger unplug and starts a fresh "since last charge" session. */
@@ -150,19 +154,30 @@ class Prefs(context: Context) {
 
     /** Reconciles screen tracker after process restart / reboot. */
     fun reconcileScreen(screenOn: Boolean, now: Long) {
+        val elapsed = SystemClock.elapsedRealtime()
+        val rebooted = sessionStartTs != 0L && sessionStartElapsed > elapsed
+        if (rebooted) {
+            // Device rebooted: the old session/screen counters belong to a previous boot.
+            // Reset them consistently so SoT / deep sleep / "since charge" do not drift.
+            sp.edit()
+                .putLong("session_start_ts", now)
+                .putLong("session_start_elapsed", elapsed)
+                .putInt("session_start_level", -1)
+                .putBoolean("screen_on_at_start", screenOn)
+                .putLong("tracked_screen_ms", 0L)
+                .putLong("screen_on_since_wall", if (screenOn) now else 0L)
+                .putLong("deep_sleep_base_ms", elapsed - SystemClock.uptimeMillis())
+                .putString("cum_state_json", "")
+                .putLong("cum_stats_start_ts", 0L)
+                .putLong("cum_ts", 0L)
+                .apply()
+            return
+        }
         val since = screenOnSinceWall
         if (screenOn && since == 0L) {
             screenOnSinceWall = now
         } else if (!screenOn && since != 0L) {
             onScreenOff(now)
-        }
-        val elapsed = SystemClock.elapsedRealtime()
-        if (sessionStartTs != 0L && sessionStartElapsed > elapsed) {
-            // Device rebooted during the session: clamp elapsed-based base values.
-            sp.edit()
-                .putLong("session_start_elapsed", elapsed)
-                .putLong("deep_sleep_base_ms", 0L)
-                .apply()
         }
     }
 

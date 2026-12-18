@@ -150,6 +150,13 @@ object Updater {
         if (archiveVersion.isNotEmpty() && expectedVersion.isNotEmpty() && archiveVersion != expectedVersion) {
             throw IOException("Версия в APK ($archiveVersion) не совпадает с релизом ($expectedVersion)")
         }
+
+        val current = pm.getPackageInfo(ctx.packageName, 0)
+        val currentVc = current.longVersionCode
+        val archiveVc = archive.longVersionCode
+        if (archiveVc > 0L && currentVc > 0L && archiveVc <= currentVc) {
+            throw IOException("APK не новее установленной версии (versionCode $archiveVc <= $currentVc)")
+        }
         val expectedHash = info.sha256?.trim()?.lowercase().orEmpty()
         if (expectedHash.isNotEmpty()) {
             val actual = sha256OfFile(file)

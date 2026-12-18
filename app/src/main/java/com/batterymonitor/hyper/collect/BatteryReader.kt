@@ -78,7 +78,7 @@ object BatteryReader {
         var currentKnown = false
         val rawCurrent = intProp(bm, BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         if (rawCurrent != 0 && rawCurrent != Int.MIN_VALUE && rawCurrent != Int.MAX_VALUE) {
-            val ma = normalizeCurrent(rawCurrent.toLong())
+            val ma = normalizeCurrentFromApi(rawCurrent.toLong())
             if (ma > 0.0 && ma < 20_000.0) {
                 currentMa = ma
                 currentKnown = true
@@ -87,7 +87,7 @@ object BatteryReader {
         if (!currentKnown) {
             val sys = readSysLong("current_now") ?: readSysLong("current_avg")
             if (sys != null && sys != 0L) {
-                val ma = normalizeCurrent(sys)
+                val ma = normalizeCurrentFromSysfs(sys)
                 if (ma > 0.0 && ma < 20_000.0) {
                     currentMa = ma
                     currentKnown = true
@@ -244,13 +244,20 @@ object BatteryReader {
         }
     }
 
-    private fun normalizeCurrent(raw: Long): Double {
+    // BatteryManager.BATTERY_PROPERTY_*_CURRENT is documented in microamperes.
+    private fun normalizeCurrentFromApi(raw: Long): Double {
+        return abs(raw) / 1000.0
+    }
+
+    // sysfs current_now/current_avg may be reported in µA or mA depending on kernel/OEM.
+    // Large values are clearly µA. Small values (1..9999) are treated as mA to avoid
+    // silently shrinking real 1..99 mA readings by 1000x.
+    private fun normalizeCurrentFromSysfs(raw: Long): Double {
         val a = abs(raw)
         return when {
-            a >= 10_000 -> a / 1000.0 // microamps
-            a >= 100 -> a.toDouble() // milliamps (sysfs style)
             a == 0L -> 0.0
-            else -> a / 1000.0 // tiny values are microamps
+            a >= 10_000 -> a / 1000.0 // microamps
+            else -> a.toDouble() // milliamps
         }
     }
 

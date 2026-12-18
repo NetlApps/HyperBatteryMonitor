@@ -279,6 +279,10 @@ class SettingsView(private val act: MainActivity) : ScrollView(act) {
                 tvUpdateStatus.text = buildString {
                     append("Доступно обновление ${info?.versionName ?: ""}")
                     if (info != null && info.apkSize > 0L) append(" · ${Fmt.bytes(info.apkSize)}")
+                    if (info != null) {
+                        append("\nПроверка при установке: подпись")
+                        if (!info.sha256.isNullOrBlank()) append(" + SHA-256") else append(" (SHA-256 в релизе не указан)")
+                    }
                     if (update.message.isNotBlank()) append("\n").append(update.message)
                 }
                 tvUpdateStatus.setTextColor(Palette.BLUE)
@@ -296,7 +300,8 @@ class SettingsView(private val act: MainActivity) : ScrollView(act) {
             }
             UpdatePhase.READY_TO_INSTALL -> {
                 tvUpdateStatus.text = update.message.ifBlank {
-                    "Загружено и проверено. Нажмите «Открыть установщик»."
+                    val hashNote = if (info?.sha256?.isNotBlank() == true) " (подпись и SHA-256 подтверждены)" else " (подпись подтверждена)"
+                    "Загружено и проверено$hashNote. Нажмите «Открыть установщик»."
                 }
                 tvUpdateStatus.setTextColor(Palette.ACCENT)
                 styleUpdateButton(btnUpdatePrimary, "Открыть установщик", accent = true, enabled = true)
