@@ -295,6 +295,7 @@ class MainActivity : Activity(), DashActions {
             Period.SINCE_CHARGE -> prefs.sessionStartTs
             Period.DAY -> now - 24L * 3600_000L
             Period.HOUR -> now - 3600_000L
+            Period.ALL_TIME -> 0L
         }
         io.execute {
             var reading: BatteryReading? = null

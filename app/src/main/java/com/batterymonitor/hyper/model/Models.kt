@@ -20,7 +20,8 @@ object Cat {
 enum class Period(val label: String) {
     SINCE_CHARGE("С зарядки"),
     DAY("24 часа"),
-    HOUR("1 час")
+    HOUR("1 час"),
+    ALL_TIME("За всё время")
 }
 
 enum class SortMode(val label: String) {
